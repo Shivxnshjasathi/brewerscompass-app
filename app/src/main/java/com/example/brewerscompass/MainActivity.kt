@@ -6,25 +6,28 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -32,12 +35,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -173,8 +175,7 @@ data class BeerUiState(
     val isLoading: Boolean = true,
     val error: String? = null,
     val selectedBeer: Beer? = null,
-    val canLoadNextPage: Boolean = true,
-    val backgroundBlur: Float = 0f // State for background blur
+    val canLoadNextPage: Boolean = true
 )
 
 class BeerViewModel : ViewModel() {
@@ -187,13 +188,17 @@ class BeerViewModel : ViewModel() {
 
     private fun loadBeers(page: Int = 1) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null) }
+            if (page == 1) {
+                _uiState.update { it.copy(isLoading = true, error = null) }
+            } else {
+                _uiState.update { it.copy(error = null) }
+            }
+
             try {
                 val newBeers = ApiClient.getBeers(page = page)
                 Log.d("BeerViewModel", "Successfully loaded ${newBeers.size} beers for page $page.")
                 _uiState.update {
                     it.copy(
-                        // Replace the list with new beers for the current page
                         beers = newBeers,
                         isLoading = false,
                         currentPage = page,
@@ -225,11 +230,11 @@ class BeerViewModel : ViewModel() {
     }
 
     fun selectBeer(beer: Beer) {
-        _uiState.update { it.copy(selectedBeer = beer, backgroundBlur = 12f) }
+        _uiState.update { it.copy(selectedBeer = beer) }
     }
 
     fun dismissBeer() {
-        _uiState.update { it.copy(selectedBeer = null, backgroundBlur = 0f) }
+        _uiState.update { it.copy(selectedBeer = null) }
     }
 
     companion object {
@@ -264,20 +269,22 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun PunkApiBeerBrowserTheme(content: @Composable () -> Unit) {
-    // REVAMPED: Modern, vibrant color scheme
-    val darkColorScheme = darkColorScheme(
-        primary = Color(0xFF6A82FB), // Vibrant Blue/Purple
+    val lightColorScheme = lightColorScheme(
+        primary = Color(0xFF006590),
         onPrimary = Color.White,
-        secondary = Color(0xFF03DAC6), // Bright Teal
-        background = Color(0xFF121212), // True dark background
-        surface = Color(0xFF1E1E1E), // Slightly lighter surface for cards
-        onBackground = Color(0xFFE0E0E0), // Light gray for text
-        onSurface = Color(0xFFE0E0E0),
-        error = Color(0xFFCF6679)
+        secondary = Color(0xFF4A626F),
+        tertiary = Color(0xFFE65100),
+        background = Color(0xFFF4F8FA),
+        surface = Color.White,
+        onBackground = Color(0xFF191C1E),
+        onSurface = Color(0xFF191C1E),
+        error = Color(0xFFB00020)
     )
 
     MaterialTheme(
-        colorScheme = darkColorScheme,
+        colorScheme = lightColorScheme,
+        typography = MaterialTheme.typography,
+        shapes = MaterialTheme.shapes,
         content = content
     )
 }
@@ -289,104 +296,187 @@ fun PunkApiBeerBrowserTheme(content: @Composable () -> Unit) {
 @Composable
 fun BeerApp(viewModel: BeerViewModel = androidx.lifecycle.viewmodel.compose.viewModel(factory = BeerViewModel.Factory)) {
     val state by viewModel.uiState.collectAsState()
-    val animatedBlur by animateFloatAsState(targetValue = state.backgroundBlur, animationSpec = tween(500), label = "blurAnimation")
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFF1E1E1E), Color(0xFF121212))
-                )
+    AnimatedContent(
+        targetState = state.selectedBeer,
+        transitionSpec = {
+            if (targetState != null) {
+                slideInHorizontally { width -> width } + fadeIn() togetherWith
+                        slideOutHorizontally { width -> -width } + fadeOut()
+            } else {
+                slideInHorizontally { width -> -width } + fadeIn() togetherWith
+                        slideOutHorizontally { width -> width } + fadeOut()
+            }
+        }, label = "navigation"
+    ) { beer ->
+        if (beer != null) {
+            BeerDetailScreen(beer = beer, onBack = viewModel::dismissBeer)
+        } else {
+            BeerListScreen(
+                state = state,
+                onBeerClick = viewModel::selectBeer,
+                onPrev = viewModel::previousPage,
+                onNext = viewModel::nextPage
             )
-    ) {
-        // Main content that will be blurred
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .blur(radius = animatedBlur.dp)
-        ) {
-            Scaffold(
-                topBar = { AppHeader() },
-                bottomBar = {
-                    AnimatedVisibility(
-                        visible = state.error == null && !state.isLoading,
-                        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
-                    ) {
-                        PaginationControls(
-                            currentPage = state.currentPage,
-                            onPrev = viewModel::previousPage,
-                            onNext = viewModel::nextPage,
-                            canLoadNext = state.canLoadNextPage
-                        )
-                    }
-                },
-                containerColor = Color.Transparent
-            ) { padding ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding),
-                    contentAlignment = Alignment.Center
-                ) {
-                    when {
-                        state.isLoading -> LoadingIndicator()
-                        state.error != null -> ErrorMessage(message = state.error!!)
-                        else -> BeerGrid(
-                            beers = state.beers,
-                            onBeerClick = { viewModel.selectBeer(it) }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BeerListScreen(
+    state: BeerUiState,
+    onBeerClick: (Beer) -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit
+) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Brewer's Compass") },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.primary,
+                ),
+                actions = {
+                    if (state.isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .padding(end = 16.dp),
+                            strokeWidth = 2.dp
                         )
                     }
                 }
+            )
+        },
+        floatingActionButton = {
+            if (state.error == null && !state.beers.isEmpty()) {
+                PaginationFab(
+                    currentPage = state.currentPage,
+                    onPrev = onPrev,
+                    onNext = onNext,
+                    canLoadNext = state.canLoadNextPage,
+                    canLoadPrev = state.currentPage > 1
+                )
             }
         }
-
-        // Dialog is outside the blurred content
-        AnimatedVisibility(
-            visible = state.selectedBeer != null,
-            enter = fadeIn(animationSpec = tween(400)),
-            exit = fadeOut(animationSpec = tween(400))
+    ) { padding ->
+        Box(
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize(),
+            contentAlignment = Alignment.Center
         ) {
-            state.selectedBeer?.let {
-                BeerDetailDialog(beer = it, onDismiss = viewModel::dismissBeer)
+            when {
+                state.isLoading && state.beers.isEmpty() -> LoadingIndicator()
+                state.error != null -> ErrorMessage(message = state.error)
+                else -> BeerList(
+                    beers = state.beers,
+                    onBeerClick = onBeerClick
+                )
             }
         }
     }
 }
 
-
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppHeader() {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 48.dp, bottom = 24.dp, start = 20.dp, end = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            "Brewer's Compass",
-            style = MaterialTheme.typography.headlineLarge,
-            color = Color.White
-        )
-        Text(
-            "Crafted Recipes for the Modern Brewer",
-            color = MaterialTheme.colorScheme.primary,
-            style = MaterialTheme.typography.bodyMedium
-        )
+fun BeerDetailScreen(beer: Beer, onBack: () -> Unit) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        beer.name,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back"
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.primary
+                )
+            )
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 16.dp)
+        ) {
+            StaggeredAnimatedContent(delay = 0) {
+                Text(
+                    beer.tagline,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontStyle = FontStyle.Italic,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp)
+                )
+            }
+            StaggeredAnimatedContent(delay = 100) {
+                Spacer(Modifier.height(20.dp))
+                Text(beer.description, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onBackground)
+                Spacer(Modifier.height(24.dp))
+            }
+            StaggeredAnimatedContent(delay = 200) {
+                StatsGrid(beer)
+                Spacer(Modifier.height(24.dp))
+            }
+            StaggeredAnimatedContent(delay = 300) {
+                DetailSection("Ingredients", MaterialTheme.colorScheme.primary) {
+                    Text("Yeast: ${beer.ingredients.yeast}", style = MaterialTheme.typography.bodyMedium)
+                    Text("Malt: ${beer.ingredients.malt.joinToString { it.name }}", style = MaterialTheme.typography.bodyMedium)
+                    Text("Hops: ${beer.ingredients.hops.joinToString { it.name }}", style = MaterialTheme.typography.bodyMedium)
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+            StaggeredAnimatedContent(delay = 400) {
+                DetailSection("Food Pairing", MaterialTheme.colorScheme.secondary) {
+                    beer.foodPairing.forEach {
+                        Text("• $it", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+            StaggeredAnimatedContent(delay = 500) {
+                DetailSection("Brewer's Tips", MaterialTheme.colorScheme.tertiary) {
+                    Text("\"${beer.brewersTips}\"", fontStyle = FontStyle.Italic, style = MaterialTheme.typography.bodyMedium)
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun BeerGrid(beers: List<Beer>, onBeerClick: (Beer) -> Unit) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(170.dp),
+fun BeerList(beers: List<Beer>, onBeerClick: (Beer) -> Unit) {
+    LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-        horizontalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         items(beers, key = { it.id }) { beer ->
-            BeerCard(beer = beer, onClick = { onBeerClick(beer) })
+            BeerCard(
+                beer = beer,
+                onClick = { onBeerClick(beer) },
+//                modifier = Modifier.animateItemPlacement(
+//                    tween(durationMillis = 300, easing = FastOutSlowInEasing)
+//                )
+            )
         }
     }
 }
@@ -395,7 +485,7 @@ fun BeerGrid(beers: List<Beer>, onBeerClick: (Beer) -> Unit) {
 @Composable
 fun LoadingIndicator(modifier: Modifier = Modifier) {
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -407,7 +497,7 @@ fun LoadingIndicator(modifier: Modifier = Modifier) {
         Spacer(Modifier.height(16.dp))
         Text(
             "Tapping the kegs...",
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
             fontWeight = FontWeight.SemiBold
         )
     }
@@ -430,124 +520,141 @@ fun ErrorMessage(message: String) {
 // ----------------------------------------------------------------------------------
 
 @Composable
-fun PaginationControls(currentPage: Int, onPrev: () -> Unit, onNext: () -> Unit, canLoadNext: Boolean) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 20.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        PaginationButton(onClick = onPrev, enabled = currentPage > 1, text = "Previous")
-        Text(
-            text = "Page $currentPage",
-            modifier = Modifier.padding(horizontal = 24.dp),
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.Bold,
-            color = Color.White
-        )
-        PaginationButton(onClick = onNext, enabled = canLoadNext, text = "Next")
-    }
-}
+fun PaginationFab(
+    currentPage: Int,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    canLoadNext: Boolean,
+    canLoadPrev: Boolean
+) {
+    var isExpanded by remember { mutableStateOf(false) }
+    val rotation by animateFloatAsState(targetValue = if (isExpanded) 45f else 0f, label = "fab_rotation")
+    val fabScale by animateFloatAsState(
+        targetValue = if (isExpanded) 1.1f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "fab_scale"
+    )
 
-@Composable
-fun PaginationButton(onClick: () -> Unit, enabled: Boolean, text: String) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        shape = RoundedCornerShape(50),
-        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Color.White),
-        contentPadding = PaddingValues(),
-        modifier = Modifier
-            .alpha(if (enabled) 1f else 0.5f)
+    Column(
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .background(
-                    color = if (enabled) MaterialTheme.colorScheme.primary else Color.DarkGray,
-                    shape = RoundedCornerShape(50)
-                )
-                .padding(horizontal = 24.dp, vertical = 12.dp),
-            contentAlignment = Alignment.Center
+        AnimatedVisibility(
+            visible = isExpanded,
+            enter = fadeIn(animationSpec = tween(200)) + scaleIn(animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessLow
+            ), initialScale = 0.8f),
+            exit = fadeOut(animationSpec = tween(200)) + scaleOut(animationSpec = tween(200))
         ) {
-            Text(text = text, color = if (enabled) MaterialTheme.colorScheme.onPrimary else Color.LightGray, fontWeight = FontWeight.Bold)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                shadowElevation = 4.dp,
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(onClick = onPrev, enabled = canLoadPrev) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Previous Page")
+                    }
+                    Text(
+                        text = "Page $currentPage",
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    IconButton(onClick = onNext, enabled = canLoadNext) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, "Next Page")
+                    }
+                }
+            }
+        }
+
+        FloatingActionButton(
+            onClick = { isExpanded = !isExpanded },
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+
+            modifier = Modifier.scale(fabScale)
+        ) {
+            Icon(
+                Icons.Default.KeyboardArrowUp,
+                contentDescription = "Toggle Pagination",
+                modifier = Modifier.rotate(rotation)
+            )
         }
     }
 }
 
-@OptIn(ExperimentalAnimationApi::class)
 @Composable
-fun BeerCard(beer: Beer, onClick: () -> Unit) {
-    val cardShape = RoundedCornerShape(16.dp)
-    var isVisible by remember { mutableStateOf(false) }
+fun BeerCard(beer: Beer, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (isPressed) 0.97f else 1f, label = "press_scale")
 
-    LaunchedEffect(Unit) {
-        isVisible = true
-    }
-
-    AnimatedVisibility(
-        visible = isVisible,
-        enter = fadeIn(animationSpec = tween(durationMillis = 500)) + scaleIn(
-            initialScale = 0.8f,
-            animationSpec = tween(500)
-        )
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .scale(scale)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null, // Disable ripple to use our own feedback
+                onClick = onClick
+            ),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
     ) {
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(260.dp)
-                .clickable(onClick = onClick),
-            shape = cardShape,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
-        ) {
+        Row {
+            Box(
+                modifier = Modifier
+                    .width(5.dp)
+                    .fillMaxHeight()
+                    .background(MaterialTheme.colorScheme.primary)
+            )
             Column(
                 modifier = Modifier
+                    .padding(16.dp)
                     .fillMaxSize()
-                    .background(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0xFF2A2A2A),
-                                MaterialTheme.colorScheme.surface
-                            )
-                        )
-                    )
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
-                    Text(
-                        text = beer.name,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                        color = Color.White,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = beer.tagline,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontSize = 13.sp,
-                        fontStyle = FontStyle.Italic,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(12.dp))
+                Text(
+                    text = beer.name,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = beer.tagline,
+                    color = MaterialTheme.colorScheme.secondary,
+                    fontSize = 12.sp,
+                    fontStyle = FontStyle.Italic,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         text = beer.description,
-                        fontSize = 14.sp,
+                        fontSize = 13.sp,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                        lineHeight = 20.sp
+                        lineHeight = 18.sp,
+                        modifier = Modifier.weight(1f)
                     )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    InfoChip("ABV: ${beer.abv ?: "N/A"}%")
-                    InfoChip("IBU: ${beer.ibu ?: "N/A"}")
+                    Column(horizontalAlignment = Alignment.End) {
+                        InfoChip("ABV: ${beer.abv ?: "N/A"}%")
+                        Spacer(Modifier.height(8.dp))
+                        InfoChip("IBU: ${beer.ibu ?: "N/A"}")
+                    }
                 }
             }
         }
@@ -558,92 +665,17 @@ fun BeerCard(beer: Beer, onClick: () -> Unit) {
 fun InfoChip(text: String) {
     Text(
         text = text,
-        color = MaterialTheme.colorScheme.onSurface,
+        color = MaterialTheme.colorScheme.primary,
         fontSize = 11.sp,
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier
             .background(
-                color = Color.Black.copy(alpha = 0.3f),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
                 shape = RoundedCornerShape(8.dp)
             )
             .padding(horizontal = 10.dp, vertical = 6.dp)
     )
 }
-
-@Composable
-fun BeerDetailDialog(beer: Beer, onDismiss: () -> Unit) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth(0.9f)
-                    .fillMaxHeight(0.85f)
-                    .clickable(enabled = false, onClick = {}),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF181818))
-            ) {
-                Column {
-                    // Header with Close Button
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
-                                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-                            )
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(beer.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.CenterEnd)) {
-                            Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
-                        }
-                    }
-
-                    Column(modifier = Modifier
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 24.dp, vertical = 16.dp)
-                        .padding(bottom = 24.dp)) {
-                        Text(beer.tagline, style = MaterialTheme.typography.titleMedium, fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                        Spacer(Modifier.height(20.dp))
-                        Text(beer.description, style = MaterialTheme.typography.bodyLarge, color = Color.LightGray)
-                        Spacer(Modifier.height(24.dp))
-                        StatsGrid(beer)
-                        Spacer(Modifier.height(24.dp))
-                        DetailSection("Ingredients", MaterialTheme.colorScheme.primary) {
-                            Text("Yeast: ${beer.ingredients.yeast}", style = MaterialTheme.typography.bodyMedium)
-                            Text("Malt: ${beer.ingredients.malt.joinToString { it.name }}", style = MaterialTheme.typography.bodyMedium)
-                            Text("Hops: ${beer.ingredients.hops.joinToString { it.name }}", style = MaterialTheme.typography.bodyMedium)
-                        }
-                        Spacer(Modifier.height(16.dp))
-                        DetailSection("Food Pairing", MaterialTheme.colorScheme.secondary) {
-                            beer.foodPairing.forEach {
-                                Text("• $it", style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                        Spacer(Modifier.height(16.dp))
-                        DetailSection("Brewer's Tips", Color(0xFFFBBF24)) { // Amber color for tips
-                            Text("\"${beer.brewersTips}\"", fontStyle = FontStyle.Italic, style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 
 @Composable
 fun StatsGrid(beer: Beer) {
@@ -659,13 +691,13 @@ fun StatsGrid(beer: Beer) {
 fun StatChip(label: String, value: String, modifier: Modifier = Modifier, smallText: Boolean = false) {
     Column(
         modifier = modifier
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
             .padding(vertical = 12.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.height(4.dp))
-        Text(value, fontSize = if (smallText) 14.sp else 18.sp, fontWeight = FontWeight.Bold, color = Color.White, textAlign = TextAlign.Center)
+        Text(value, fontSize = if (smallText) 13.sp else 16.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground, textAlign = TextAlign.Center)
     }
 }
 
@@ -674,20 +706,38 @@ fun DetailSection(title: String, titleColor: Color, content: @Composable ColumnS
     Column {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             color = titleColor,
             modifier = Modifier.padding(bottom = 8.dp)
         )
         Divider(
-            color = titleColor,
+            color = titleColor.copy(alpha = 0.5f),
             thickness = 1.dp,
             modifier = Modifier
-                .fillMaxWidth(0.4f)
-                .alpha(0.6f)
+                .fillMaxWidth(0.3f)
         )
         Spacer(Modifier.height(12.dp))
         Column(content = content, modifier = Modifier.padding(start = 4.dp))
+    }
+}
+
+@Composable
+fun StaggeredAnimatedContent(delay: Int, content: @Composable () -> Unit) {
+    var isVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(delay.toLong())
+        isVisible = true
+    }
+    AnimatedVisibility(
+        visible = isVisible,
+        enter = fadeIn(animationSpec = tween(durationMillis = 400)) +
+                slideInVertically(
+                    animationSpec = tween(durationMillis = 400, easing = LinearOutSlowInEasing),
+                    initialOffsetY = { 40 }
+                )
+    ) {
+        content()
     }
 }
 
